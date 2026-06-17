@@ -1,0 +1,123 @@
+# topology.yaml - Source-of-truth topology and IP addressing plan
+# Used by vlsm_calculator.py and config_generator.py
+
+organization: "Enterprise Network Design & Security Implementation"
+base_network: "172.16.0.0/22"   # 1024 addresses to allocate via VLSM
+
+vlans:
+  - id: 10
+    name: SALES
+    hosts_needed: 50
+  - id: 20
+    name: ENGINEERING
+    hosts_needed: 100
+  - id: 30
+    name: MGMT
+    hosts_needed: 20
+
+wan_links:
+  - name: EDGE_TO_CORE
+    hosts_needed: 2   # point-to-point /30
+
+devices:
+  edge_router:
+    hostname: EDGE-RTR
+    interfaces:
+      - name: GigabitEthernet0/0
+        role: wan_uplink
+        ip: 203.0.113.2
+        mask: 255.255.255.252
+        description: "Link to ISP"
+      - name: GigabitEthernet0/1
+        role: wan_link
+        link: EDGE_TO_CORE
+        description: "Link to CORE-RTR"
+    routing:
+      static_default_route: 203.0.113.1
+      rip:
+        version: 2
+        networks: [EDGE_TO_CORE]
+    nat:
+      enabled: true
+      inside_interfaces: [GigabitEthernet0/1]
+      outside_interface: GigabitEthernet0/0
+
+  core_router:
+    hostname: CORE-RTR
+    interfaces:
+      - name: GigabitEthernet0/0
+        role: wan_link
+        link: EDGE_TO_CORE
+        description: "Link to EDGE-RTR"
+      - name: GigabitEthernet0/1
+        role: trunk_to_switches
+        description: "802.1Q trunk — router-on-a-stick"
+        subinterfaces:
+          - vlan: 10
+          - vlan: 20
+          - vlan: 30
+    routing:
+      rip:
+        version: 2
+        networks: [EDGE_TO_CORE, VLAN10, VLAN20, VLAN30]
+
+  switches:
+    - hostname: SW-SALES
+      vlan: 10
+      port_count: 24
+      uplink_port: "GigabitEthernet0/1"
+      access_ports: "FastEthernet0/1-23"
+    - hostname: SW-ENGINEERING
+      vlan: 20
+      port_count: 24
+      uplink_port: "GigabitEthernet0/1"
+      access_ports: "FastEthernet0/1-23"
+    - hostname: SW-MGMT
+      vlan: 30
+      port_count: 24
+      uplink_port: "GigabitEthernet0/1"
+      access_ports: "FastEthernet0/1-23"
+
+acls:
+  - name: BLOCK_TELNET
+    type: extended
+    rules:
+      - action: deny
+        protocol: tcp
+        source: any
+        destination: any
+        port: 23
+      - action: permit
+        protocol: ip
+        source: any
+        destination: any
+  - name: RESTRICT_MGMT_VLAN
+    type: extended
+    description: "Only allow SALES/ENGINEERING to reach MGMT VLAN on SSH"
+    rules:
+      - action: permit
+        protocol: tcp
+        source: 172.16.0.0/24
+        destination: 172.16.2.0/27
+        port: 22
+      - action: deny
+        protocol: ip
+        source: any
+        destination: 172.16.2.0/27
+      - action: permit
+        protocol: ip
+        source: any
+        destination: any
+
+vpn:
+  type: site-to-site-ipsec
+  peer: "203.0.113.50"
+  pre_shared_key: "<REDACTED-CONFIGURE-LOCALLY>"
+  phase1:
+    encryption: aes256
+    hash: sha256
+    dh_group: 14
+  phase2:
+    encryption: aes256
+    hash: sha256
+    pfs_group: 14
